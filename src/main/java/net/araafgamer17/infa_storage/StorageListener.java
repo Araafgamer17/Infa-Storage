@@ -2,6 +2,7 @@ package net.araafgamer17.infa_storage;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -14,6 +15,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.SmithItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -42,6 +44,23 @@ public final class StorageListener implements Listener {
         if (plugin.getRecipeRegistry() != null) {
             event.getPlayer().discoverRecipes(plugin.getRecipeRegistry().getAllRecipeKeys());
         }
+    }
+
+    @EventHandler
+    public void onSmith(SmithItemEvent event) {
+        ItemStack base = event.getInventory().getInputEquipment();
+        if (base == null || !base.hasItemMeta()) return;
+        String type = base.getItemMeta().getPersistentDataContainer()
+            .get(plugin.getItemTypeKey(), PersistentDataType.STRING);
+        if (!"disk_2048".equals(type)) return;
+
+        NetworkManager.DiskSlot slot = networkManager.createSlotFromDiskItem(base, 2048);
+        NetworkManager.DiskSlot upgraded = new NetworkManager.DiskSlot(4096);
+        upgraded.getItems().putAll(slot.getItems());
+
+        ItemStack result = networkManager.buildDiskItemFromSlot(upgraded);
+        event.getInventory().setResult(result);
+        event.setResult(SmithItemEvent.Result.ALLOW);
     }
 
     @EventHandler

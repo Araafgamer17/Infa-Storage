@@ -9,6 +9,9 @@ import org.bukkit.entity.TextDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.util.Transformation;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 
 public final class TextureHook {
 
@@ -47,11 +50,23 @@ public final class TextureHook {
     }
 
     public ItemDisplay spawnDiskPreview(Location blockLoc, ItemStack diskItem) {
-        if (blockLoc == null || blockLoc.getWorld() == null) return null;
-        Location at = blockLoc.clone().add(0.5, 0.75, 0.5);
+        if (blockLoc == null || blockLoc.getWorld() == null || diskItem == null) return null;
+        Location at = blockLoc.clone().add(0.5, 0.72, 0.5);
+        for (ItemDisplay existing : at.getWorld().getEntitiesByClass(ItemDisplay.class)) {
+            if (existing.getLocation().distanceSquared(at) < 0.25) {
+                existing.setItemStack(diskItem);
+                return existing;
+            }
+        }
         return at.getWorld().spawn(at, ItemDisplay.class, display -> {
             display.setItemStack(diskItem);
             display.setBillboard(Display.Billboard.FIXED);
+            display.setTransformation(new Transformation(
+                new Vector3f(0f, 0.35f, 0f),
+                new AxisAngle4f(),
+                new Vector3f(0.45f, 0.45f, 0.45f),
+                new AxisAngle4f()
+            ));
         });
     }
 

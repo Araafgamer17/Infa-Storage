@@ -44,10 +44,15 @@ public final class InfaStoragePlugin extends JavaPlugin {
                             if (ctx.getSource().getExecutor() instanceof Player player) {
                                 player.getInventory().addItem(
                                     createControllerItem(),
+                                    createStorageDiskItem(128),
+                                    createStorageDiskItem(256),
+                                    createStorageDiskItem(512),
+                                    createStorageDiskItem(1024),
+                                    createStorageDiskItem(2048),
                                     createStorageDiskItem(4096),
                                     createSiliconItem()
                                 );
-                                player.sendPlainMessage("Given Storage Controller, 4k Storage Disk, and Silicon.");
+                                player.sendPlainMessage("Given Storage Controller, all disk tiers, and Silicon.");
                             }
                             return Command.SINGLE_SUCCESS;
                         }))
@@ -102,7 +107,17 @@ public final class InfaStoragePlugin extends JavaPlugin {
     }
 
     public ItemStack createStorageDiskItem(int capacity) {
-        ItemStack item = ItemStack.of(Material.MUSIC_DISC_13);
+        Material baseMat = switch (capacity) {
+            case 128 -> Material.COPPER_INGOT;
+            case 256 -> Material.IRON_INGOT;
+            case 512 -> Material.REDSTONE;
+            case 1024 -> Material.GOLD_INGOT;
+            case 2048 -> Material.DIAMOND;
+            case 4096 -> Material.NETHERITE_INGOT;
+            default -> Material.MUSIC_DISC_13;
+        };
+
+        ItemStack item = ItemStack.of(baseMat);
         item.editMeta(meta -> {
             meta.displayName(Component.text(capacity + " Item Storage Disk", NamedTextColor.LIGHT_PURPLE));
             meta.lore(List.of(
