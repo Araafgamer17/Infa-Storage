@@ -50,7 +50,7 @@ public final class RecipeRegistry {
         ShapedRecipe recipe = new ShapedRecipe(diskKey, plugin.createStorageDiskItem(4096));
         recipe.shape("RSR", "SGS", "RSR");
         recipe.setIngredient('R', Material.REDSTONE);
-        recipe.setIngredient('S', new RecipeChoice.ExactChoice(List.of(plugin.createSiliconItem())));
+        recipe.setIngredient('S', RecipeChoice.exactChoice(List.of(plugin.createSiliconItem())));
         recipe.setIngredient('G', Material.GLASS);
         Bukkit.addRecipe(recipe);
     }

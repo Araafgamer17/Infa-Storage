@@ -82,11 +82,16 @@ public final class StorageListener implements Listener {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getClickedBlock() == null) return;
         if (event.getPlayer().isSneaking()) return;
 
-        var net = networkManager.getNetwork(event.getClickedBlock().getLocation());
+        Location loc = event.getClickedBlock().getLocation();
+        var net = networkManager.getNetwork(loc);
         if (net != null) {
             event.setCancelled(true);
-            lastOpenedController.put(event.getPlayer().getUniqueId(), event.getClickedBlock().getLocation());
-            networkManager.openGrid(event.getPlayer(), event.getClickedBlock().getLocation());
+            if (!networkManager.isWithinRange(event.getPlayer(), loc)) {
+                event.getPlayer().sendPlainMessage("Move within 4-5 blocks of the Storage Controller to open.");
+                return;
+            }
+            lastOpenedController.put(event.getPlayer().getUniqueId(), loc);
+            networkManager.openGrid(event.getPlayer(), loc);
         }
     }
 
@@ -100,8 +105,13 @@ public final class StorageListener implements Listener {
         Location controllerLoc = lastOpenedController.get(player.getUniqueId());
 
         Bukkit.getScheduler().runTask(plugin, () -> {
+            if (controllerLoc == null || !networkManager.isWithinRange(player, controllerLoc)) {
+                networkManager.consumeSearchInput(player, "cancel");
+                player.sendPlainMessage("Search cancelled: move within 4-5 blocks of the controller.");
+                return;
+            }
             networkManager.consumeSearchInput(player, plain);
-            if (controllerLoc != null && networkManager.getNetwork(controllerLoc) != null) {
+            if (networkManager.getNetwork(controllerLoc) != null) {
                 networkManager.openGrid(player, controllerLoc);
             }
         });
@@ -116,6 +126,12 @@ public final class StorageListener implements Listener {
         var net = networkManager.getNetwork(holder.getControllerLoc());
         if (net == null) {
             player.closeInventory();
+            return;
+        }
+
+        if (!networkManager.isWithinRange(player, holder.getControllerLoc())) {
+            player.closeInventory();
+            player.sendPlainMessage("Move within 4-5 blocks of the Storage Controller.");
             return;
         }
 
@@ -151,7 +167,6 @@ public final class StorageListener implements Listener {
 
         int rawSlot = event.getRawSlot();
 
-        // Slot 45: Previous Page
         if (rawSlot == 45) {
             int cur = networkManager.getPage(player.getUniqueId());
             if (cur > 0) {
@@ -161,7 +176,6 @@ public final class StorageListener implements Listener {
             return;
         }
 
-        // Slot 51: Search Filter (Left-click to search in chat, Right-click to clear)
         if (rawSlot == 51) {
             if (event.isRightClick()) {
                 networkManager.setSearchQuery(player.getUniqueId(), "");
@@ -172,7 +186,6 @@ public final class StorageListener implements Listener {
             return;
         }
 
-        // Slot 52: Next Page
         if (rawSlot == 52) {
             int cur = networkManager.getPage(player.getUniqueId());
             networkManager.setPage(player.getUniqueId(), cur + 1);
@@ -180,7 +193,6 @@ public final class StorageListener implements Listener {
             return;
         }
 
-        // Slot 53: Eject Last Disk
         if (rawSlot == 53) {
             NetworkManager.DiskSlot removed = net.removeLastDisk();
             if (removed == null) {
@@ -198,7 +210,6 @@ public final class StorageListener implements Listener {
             return;
         }
 
-        // Slots 0-44: Extract Item
         if (rawSlot < 45) {
             ItemStack cleanKey = clicked.clone();
             cleanKey.editMeta(meta -> {

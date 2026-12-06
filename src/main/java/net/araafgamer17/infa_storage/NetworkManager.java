@@ -20,6 +20,7 @@ import java.util.*;
 public final class NetworkManager {
 
     private static final int ITEMS_PER_PAGE = 45;
+    private static final double MAX_INTERACTION_RANGE = 5.0;
 
     private final InfaStoragePlugin plugin;
     private final Map<String, StorageNetwork> networks = new HashMap<>();
@@ -35,6 +36,13 @@ public final class NetworkManager {
 
     public String toKey(Location loc) {
         return loc.getWorld().getName() + ":" + loc.getBlockX() + ":" + loc.getBlockY() + ":" + loc.getBlockZ();
+    }
+
+    public boolean isWithinRange(Player player, Location controllerLoc) {
+        if (player == null || controllerLoc == null || controllerLoc.getWorld() == null) return false;
+        if (!player.getWorld().equals(controllerLoc.getWorld())) return false;
+        Location center = controllerLoc.clone().add(0.5, 0.5, 0.5);
+        return player.getLocation().distance(center) <= MAX_INTERACTION_RANGE;
     }
 
     public StorageNetwork createOrGetNetwork(Location loc) {
@@ -75,10 +83,17 @@ public final class NetworkManager {
     }
 
     public void startSearchPrompt(Player player, Location controllerLoc) {
+        if (!isWithinRange(player, controllerLoc)) {
+            player.sendMessage(Component.text(
+                "Too far from Storage Controller (must be within 4-5 blocks).",
+                NamedTextColor.RED
+            ));
+            return;
+        }
         awaitingSearchInput.add(player.getUniqueId());
         player.closeInventory();
         player.sendMessage(Component.text(
-            "Type a search term in chat (or type 'clear' / 'cancel'):",
+            "Type a search term in chat within 5 blocks (or type 'clear' / 'cancel'):",
             NamedTextColor.AQUA
         ));
     }
@@ -191,10 +206,18 @@ public final class NetworkManager {
         StorageNetwork net = getNetwork(controllerLoc);
         if (net == null) return;
 
+        if (!isWithinRange(player, controllerLoc)) {
+            player.sendMessage(Component.text(
+                "Move within 4-5 blocks of the Storage Controller to use the grid.",
+                NamedTextColor.RED
+            ));
+            return;
+        }
+
         updateDisplay(controllerLoc, net);
 
         String filter = getSearchQuery(player.getUniqueId());
-        List> filtered = net.getItems().entrySet().stream()
+        List<Map.Entry<ItemStack, Integer>> filtered = net.getItems().entrySet().stream()
             .filter(e -> matchesFilter(e.getKey(), filter))
             .toList();
 
@@ -233,7 +256,6 @@ public final class NetworkManager {
             gui.setItem(i, filler);
         }
 
-        // Slot 45: Previous Page
         ItemStack prevBtn = ItemStack.of(Material.ARROW);
         prevBtn.editMeta(m -> {
             m.displayName(Component.text("Previous Page", NamedTextColor.YELLOW));
@@ -241,7 +263,6 @@ public final class NetworkManager {
         });
         gui.setItem(45, prevBtn);
 
-        // Slot 49: Network Status
         ItemStack info = ItemStack.of(Material.NETHER_STAR);
         info.editMeta(m -> {
             m.displayName(Component.text("Network Status", NamedTextColor.AQUA));
@@ -254,19 +275,17 @@ public final class NetworkManager {
         });
         gui.setItem(49, info);
 
-        // Slot 51: Search Button
         ItemStack searchBtn = ItemStack.of(Material.COMPASS);
         searchBtn.editMeta(m -> {
             m.displayName(Component.text("Search Items", NamedTextColor.GOLD));
             m.lore(List.of(
                 Component.text("Filter: " + (filter.isEmpty() ? "None" : filter), NamedTextColor.AQUA),
-                Component.text("Left-click: Type search in chat", NamedTextColor.YELLOW),
+                Component.text("Left-click: Type search (within 5m)", NamedTextColor.YELLOW),
                 Component.text("Right-click: Clear search filter", NamedTextColor.GRAY)
             ));
         });
         gui.setItem(51, searchBtn);
 
-        // Slot 52: Next Page
         ItemStack nextBtn = ItemStack.of(Material.ARROW);
         nextBtn.editMeta(m -> {
             m.displayName(Component.text("Next Page", NamedTextColor.YELLOW));
@@ -274,7 +293,6 @@ public final class NetworkManager {
         });
         gui.setItem(52, nextBtn);
 
-        // Slot 53: Eject Last Disk
         ItemStack ejectButton = ItemStack.of(Material.HOPPER);
         ejectButton.editMeta(m -> {
             m.displayName(Component.text("Eject Last Disk", NamedTextColor.RED));
