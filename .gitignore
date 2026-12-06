@@ -2,6 +2,7 @@
 build/
 .gradle/
 .vscode/
+server/
 
 # Compiled class file
 *.class

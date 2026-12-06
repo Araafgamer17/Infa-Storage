@@ -53,6 +53,27 @@ public final class TextureHook {
         });
     }
 
+    public ItemDisplay spawnControllerVisual(Location blockLoc, ItemStack controllerItem) {
+        if (blockLoc == null || blockLoc.getWorld() == null || controllerItem == null) return null;
+        Location center = blockLoc.clone().add(0.5, 0.5, 0.5);
+        for (ItemDisplay existing : center.getWorld().getEntitiesByClass(ItemDisplay.class)) {
+            if (existing.getLocation().distanceSquared(center) < 0.25) {
+                existing.setItemStack(controllerItem);
+                return existing;
+            }
+        }
+        return center.getWorld().spawn(center, ItemDisplay.class, display -> {
+            display.setItemStack(controllerItem);
+            display.setBillboard(Display.Billboard.FIXED);
+            display.setTransformation(new Transformation(
+                new Vector3f(0f, 0f, 0f),
+                new AxisAngle4f(),
+                new Vector3f(1.01f, 1.01f, 1.01f),
+                new AxisAngle4f()
+            ));
+        });
+    }
+
     public ItemDisplay spawnDiskPreview(Location blockLoc, ItemStack diskItem) {
         if (blockLoc == null || blockLoc.getWorld() == null || diskItem == null) return null;
         Location at = blockLoc.clone().add(0.5, 0.72, 0.5);
@@ -76,7 +97,7 @@ public final class TextureHook {
 
     public void clearDisplaysNear(Location blockLoc) {
         if (blockLoc == null || blockLoc.getWorld() == null) return;
-        Location center = blockLoc.clone().add(0.5, 1.0, 0.5);
+        Location center = blockLoc.clone().add(0.5, 0.75, 0.5);
         center.getWorld().getEntitiesByClass(TextDisplay.class).stream()
             .filter(e -> e.getLocation().distanceSquared(center) < 2.25)
             .forEach(TextDisplay::remove);
