@@ -89,6 +89,7 @@ public final class InfaStoragePlugin extends JavaPlugin {
         item.editMeta(meta -> {
             meta.displayName(Component.text("Silicon", NamedTextColor.DARK_GRAY));
             meta.lore(List.of(Component.text("Smelted from Quartz; used in storage components", NamedTextColor.GRAY)));
+            meta.setEnchantmentGlintOverride(true);
             meta.getPersistentDataContainer().set(itemTypeKey, PersistentDataType.STRING, "silicon");
         });
         textureHook.applyItemVisual(item, "silicon");
@@ -100,6 +101,7 @@ public final class InfaStoragePlugin extends JavaPlugin {
         item.editMeta(meta -> {
             meta.displayName(Component.text("Storage Controller", NamedTextColor.AQUA));
             meta.lore(List.of(Component.text("Place to create a digital storage network", NamedTextColor.GRAY)));
+            meta.setEnchantmentGlintOverride(true);
             meta.getPersistentDataContainer().set(itemTypeKey, PersistentDataType.STRING, "controller");
         });
         textureHook.applyItemVisual(item, "controller");
@@ -125,6 +127,7 @@ public final class InfaStoragePlugin extends JavaPlugin {
                 Component.text("Stored: 0 / " + capacity, NamedTextColor.GREEN),
                 Component.text("Click inside a Controller Grid to insert disk", NamedTextColor.YELLOW)
             ));
+            meta.setEnchantmentGlintOverride(true);
             meta.getPersistentDataContainer().set(itemTypeKey, PersistentDataType.STRING, "disk_" + capacity);
         });
         textureHook.applyItemVisual(item, "disk_" + capacity);

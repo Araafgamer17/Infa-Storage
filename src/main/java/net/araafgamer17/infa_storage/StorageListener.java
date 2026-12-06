@@ -1,10 +1,7 @@
 package net.araafgamer17.infa_storage;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
-import net.kyori.adventure.resource.ResourcePackInfo;
-import net.kyori.adventure.resource.ResourcePackRequest;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -20,12 +17,10 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.SmithItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,9 +28,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class StorageListener implements Listener {
-
-    private static final String PACK_URL = "https://github.com/Araafgamer17/Infa-Storage/raw/refs/heads/main/Infa-pack.zip";
-    private static final UUID PACK_ID = UUID.nameUUIDFromBytes(PACK_URL.getBytes());
 
     private final InfaStoragePlugin plugin;
     private final NetworkManager networkManager;
@@ -51,59 +43,6 @@ public final class StorageListener implements Listener {
         Player player = event.getPlayer();
         if (plugin.getRecipeRegistry() != null) {
             player.discoverRecipes(plugin.getRecipeRegistry().getAllRecipeKeys());
-        }
-
-        UUID playerId = player.getUniqueId();
-        ResourcePackInfo.resourcePackInfo()
-            .id(PACK_ID)
-            .uri(URI.create(PACK_URL))
-            .computeHashAndBuild()
-            .whenComplete((packInfo, throwable) -> {
-                if (throwable != null || packInfo == null) {
-                    Bukkit.getScheduler().runTask(plugin, () -> {
-                        Player online = Bukkit.getPlayer(playerId);
-                        if (online != null && online.isOnline()) {
-                            online.sendMessage(Component.text(
-                                "Could not prepare Infa-pack.zip; continuing with default visuals.",
-                                NamedTextColor.YELLOW
-                            ));
-                        }
-                    });
-                    return;
-                }
-
-                ResourcePackRequest request = ResourcePackRequest.resourcePackRequest()
-                    .packs(packInfo)
-                    .prompt(Component.text("Download Infa-pack for custom InfaStorage textures?", NamedTextColor.AQUA))
-                    .required(false)
-                    .build();
-
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    Player online = Bukkit.getPlayer(playerId);
-                    if (online != null && online.isOnline()) {
-                        online.sendResourcePacks(request);
-                    }
-                });
-            });
-    }
-
-    @EventHandler
-    public void onPackStatus(PlayerResourcePackStatusEvent event) {
-        if (!PACK_ID.equals(event.getID())) return;
-        Player player = event.getPlayer();
-        PlayerResourcePackStatusEvent.Status status = event.getStatus();
-        if (status == PlayerResourcePackStatusEvent.Status.DECLINED) {
-            player.sendMessage(Component.text(
-                "Resource pack declined. Using default item appearances.",
-                NamedTextColor.GRAY
-            ));
-        } else if (status == PlayerResourcePackStatusEvent.Status.FAILED_DOWNLOAD
-            || status == PlayerResourcePackStatusEvent.Status.INVALID_URL
-            || status == PlayerResourcePackStatusEvent.Status.FAILED_RELOAD) {
-            player.sendMessage(Component.text(
-                "Could not load Infa-pack.zip; continuing without custom textures.",
-                NamedTextColor.YELLOW
-            ));
         }
     }
 

@@ -22,12 +22,12 @@ public final class TextureHook {
     }
 
     public void applyItemVisual(ItemStack item, String visualId) {
-        if (item == null) return;
+        if (item == null || visualId == null) return;
         NamespacedKey visualKey = new NamespacedKey(plugin, "visual_id");
-        NamespacedKey modelKey = new NamespacedKey("infastorage", visualId);
         item.editMeta(meta -> {
             meta.getPersistentDataContainer().set(visualKey, PersistentDataType.STRING, visualId);
-            meta.setItemModel(modelKey);
+            meta.setItemModel(null);
+            meta.setEnchantmentGlintOverride(true);
         });
     }
 

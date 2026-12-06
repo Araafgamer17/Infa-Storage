@@ -126,7 +126,8 @@ public final class NetworkManager {
         plugin.getTextureHook().spawnOrUpdateStatusDisplay(
             controllerLoc,
             Component.text(
-                "Disks: " + net.getDisks().size() + " | Items: " + net.getTotalStored() + "/" + net.getCapacity(),
+                "Disks: " + net.getDisks().size() + "/" + StorageNetwork.MAX_DISKS
+                    + " | Items: " + net.getTotalStored() + "/" + net.getCapacity(),
                 NamedTextColor.AQUA
             )
         );
@@ -269,9 +270,12 @@ public final class NetworkManager {
             m.displayName(Component.text("Network Status", NamedTextColor.AQUA));
             m.lore(List.of(
                 Component.text("Used: " + net.getTotalStored() + " / " + net.getCapacity() + " items", NamedTextColor.GRAY),
-                Component.text("Disks: " + net.getDisks().size() + " | Energy: " + net.getEnergy(), NamedTextColor.GOLD),
+                Component.text(
+                    "Disks: " + net.getDisks().size() + "/" + StorageNetwork.MAX_DISKS + " | Energy: " + net.getEnergy(),
+                    NamedTextColor.GOLD
+                ),
                 Component.text("Click items in your inventory to deposit", NamedTextColor.YELLOW),
-                Component.text("Click with a Storage Disk to insert disk", NamedTextColor.LIGHT_PURPLE)
+                Component.text("Click with a Storage Disk to insert disk (max 10)", NamedTextColor.LIGHT_PURPLE)
             ));
         });
         gui.setItem(49, info);
@@ -298,7 +302,7 @@ public final class NetworkManager {
         ejectButton.editMeta(m -> {
             m.displayName(Component.text("Eject Last Disk", NamedTextColor.RED));
             List<Component> lore = new ArrayList<>();
-            lore.add(Component.text("Installed Disks: " + net.getDisks().size(), NamedTextColor.GRAY));
+            lore.add(Component.text("Installed Disks: " + net.getDisks().size() + "/" + StorageNetwork.MAX_DISKS, NamedTextColor.GRAY));
             if (!net.getDisks().isEmpty()) {
                 DiskSlot last = net.getDisks().get(net.getDisks().size() - 1);
                 lore.add(Component.text(
@@ -325,7 +329,8 @@ public final class NetworkManager {
             config.set(path + ".energy", net.getEnergy());
 
             List<DiskSlot> disks = net.getDisks();
-            for (int d = 0; d < disks.size(); d++) {
+            int limit = Math.min(disks.size(), StorageNetwork.MAX_DISKS);
+            for (int d = 0; d < limit; d++) {
                 DiskSlot disk = disks.get(d);
                 String diskPath = path + ".disks." + d;
                 config.set(diskPath + ".capacity", disk.getCapacity());
@@ -358,6 +363,7 @@ public final class NetworkManager {
             var disksSec = section.getConfigurationSection(key + ".disks");
             if (disksSec != null) {
                 for (String dKey : disksSec.getKeys(false)) {
+                    if (net.isFullOfDisks()) break;
                     int capacity = disksSec.getInt(dKey + ".capacity", 4096);
                     DiskSlot disk = new DiskSlot(capacity);
                     var itemsSec = disksSec.getConfigurationSection(dKey + ".items");
@@ -370,7 +376,7 @@ public final class NetworkManager {
                             }
                         }
                     }
-                    net.getDisks().add(disk);
+                    net.addDiskSlot(disk);
                 }
             }
 
@@ -403,6 +409,7 @@ public final class NetworkManager {
     }
 
     public static final class StorageNetwork {
+        public static final int MAX_DISKS = 10;
         private final List<DiskSlot> disks = new ArrayList<>();
         private int energy = 10000;
 
@@ -411,7 +418,16 @@ public final class NetworkManager {
         }
 
         public List<DiskSlot> getDisks() { return disks; }
-        public void addDiskSlot(DiskSlot slot) { disks.add(slot); }
+
+        public boolean isFullOfDisks() {
+            return disks.size() >= MAX_DISKS;
+        }
+
+        public boolean addDiskSlot(DiskSlot slot) {
+            if (slot == null || isFullOfDisks()) return false;
+            disks.add(slot);
+            return true;
+        }
 
         public DiskSlot removeLastDisk() {
             if (disks.isEmpty()) return null;
