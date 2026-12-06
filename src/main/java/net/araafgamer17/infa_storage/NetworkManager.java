@@ -380,10 +380,6 @@ public final class NetworkManager {
                 }
             }
 
-            if (net.getDisks().isEmpty()) {
-                net.getDisks().add(new DiskSlot(4096));
-            }
-
             networks.put(key, net);
         }
     }
@@ -414,7 +410,6 @@ public final class NetworkManager {
         private int energy = 10000;
 
         public StorageNetwork() {
-            disks.add(new DiskSlot(4096));
         }
 
         public List<DiskSlot> getDisks() { return disks; }
