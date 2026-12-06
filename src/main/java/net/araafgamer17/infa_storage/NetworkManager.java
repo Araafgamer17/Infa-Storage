@@ -122,6 +122,7 @@ public final class NetworkManager {
 
     public void updateDisplay(Location controllerLoc, StorageNetwork net) {
         if (controllerLoc == null || controllerLoc.getWorld() == null || net == null) return;
+        plugin.getTextureHook().spawnControllerVisual(controllerLoc, plugin.createControllerItem());
         plugin.getTextureHook().spawnOrUpdateStatusDisplay(
             controllerLoc,
             Component.text(

@@ -133,6 +133,7 @@ public final class StorageListener implements Listener {
 
         if ("controller".equals(type)) {
             var net = networkManager.createOrGetNetwork(event.getBlock().getLocation());
+            plugin.getTextureHook().spawnControllerVisual(event.getBlock().getLocation(), plugin.createControllerItem());
             event.getPlayer().sendPlainMessage(
                 "Storage Controller online (" + net.getCapacity() + " capacity, " + net.getDisks().size() + " disk)."
             );
@@ -152,6 +153,7 @@ public final class StorageListener implements Listener {
                 block.getWorld().dropItemNaturally(block.getLocation(), diskDrop);
             }
 
+            plugin.getTextureHook().clearDisplaysNear(block.getLocation());
             networkManager.removeNetwork(block.getLocation());
         }
     }
