@@ -1,5 +1,6 @@
 package net.araafgamer17.infa_storage;
 
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -35,8 +36,10 @@ public final class StorageListener implements Listener {
             .get(plugin.getItemTypeKey(), PersistentDataType.STRING);
 
         if ("controller".equals(type)) {
-            networkManager.createOrGetNetwork(event.getBlock().getLocation());
-            event.getPlayer().sendPlainMessage("Storage Controller online (4,096 capacity).");
+            var net = networkManager.createOrGetNetwork(event.getBlock().getLocation());
+            event.getPlayer().sendPlainMessage(
+                "Storage Controller online (" + net.getCapacity() + " capacity, " + net.getDisks().size() + " disk)."
+            );
         }
     }
 
@@ -47,16 +50,12 @@ public final class StorageListener implements Listener {
         if (net != null) {
             event.setDropItems(false);
             block.getWorld().dropItemNaturally(block.getLocation(), plugin.createControllerItem());
-            net.getItems().forEach((stack, count) -> {
-                int remaining = count;
-                while (remaining > 0) {
-                    int dropAmt = Math.min(stack.getMaxStackSize(), remaining);
-                    ItemStack drop = stack.clone();
-                    drop.setAmount(dropAmt);
-                    block.getWorld().dropItemNaturally(block.getLocation(), drop);
-                    remaining -= dropAmt;
-                }
-            });
+
+            for (var disk : net.getDisks()) {
+                ItemStack diskDrop = networkManager.buildDiskItemFromSlot(disk);
+                block.getWorld().dropItemNaturally(block.getLocation(), diskDrop);
+            }
+
             networkManager.removeNetwork(block.getLocation());
         }
     }
@@ -95,10 +94,12 @@ public final class StorageListener implements Listener {
                 : null;
 
             if (type != null && type.startsWith("disk_")) {
-                int extra = Integer.parseInt(type.substring(5));
-                net.addCapacity(extra);
+                int cap = Integer.parseInt(type.substring(5));
+                NetworkManager.DiskSlot slot = networkManager.createSlotFromDiskItem(clicked, cap);
+                net.addDiskSlot(slot);
                 clicked.setAmount(clicked.getAmount() - 1);
-                player.sendPlainMessage("Added +" + extra + " storage capacity!");
+                networkManager.updateDisplay(holder.getControllerLoc(), net);
+                player.sendPlainMessage("Inserted " + cap + " Storage Disk (" + slot.getStoredCount() + " items inside).");
                 networkManager.openGrid(player, holder.getControllerLoc());
                 return;
             }
@@ -106,8 +107,26 @@ public final class StorageListener implements Listener {
             int inserted = net.insert(clicked, clicked.getAmount());
             if (inserted > 0) {
                 clicked.setAmount(clicked.getAmount() - inserted);
+                networkManager.updateDisplay(holder.getControllerLoc(), net);
                 networkManager.openGrid(player, holder.getControllerLoc());
             }
+            return;
+        }
+
+        if (event.getRawSlot() == 53) {
+            NetworkManager.DiskSlot removed = net.removeLastDisk();
+            if (removed == null) {
+                player.sendPlainMessage("No disks installed in this controller.");
+                return;
+            }
+            ItemStack ejectedDisk = networkManager.buildDiskItemFromSlot(removed);
+            var leftovers = player.getInventory().addItem(ejectedDisk);
+            leftovers.values().forEach(rem ->
+                player.getWorld().dropItemNaturally(holder.getControllerLoc().clone().add(0.5, 1.0, 0.5), rem)
+            );
+            networkManager.updateDisplay(holder.getControllerLoc(), net);
+            player.sendPlainMessage("Removed disk (" + removed.getStoredCount() + " items stored inside).");
+            networkManager.openGrid(player, holder.getControllerLoc());
             return;
         }
 
@@ -115,7 +134,7 @@ public final class StorageListener implements Listener {
             ItemStack cleanKey = clicked.clone();
             cleanKey.editMeta(meta -> {
                 if (meta.hasLore()) {
-                    List<net.kyori.adventure.text.Component> lore = new ArrayList<>(meta.lore());
+                    List<Component> lore = new ArrayList<>(meta.lore());
                     if (lore.size() >= 2) {
                         lore.remove(lore.size() - 1);
                         lore.remove(lore.size() - 1);
@@ -129,6 +148,7 @@ public final class StorageListener implements Listener {
             if (extracted != null) {
                 var leftovers = player.getInventory().addItem(extracted);
                 leftovers.values().forEach(rem -> net.insert(rem, rem.getAmount()));
+                networkManager.updateDisplay(holder.getControllerLoc(), net);
                 networkManager.openGrid(player, holder.getControllerLoc());
             }
         }

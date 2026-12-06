@@ -10,6 +10,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 
 import java.io.File;
 import java.io.IOException;
@@ -31,7 +32,9 @@ public final class NetworkManager {
     }
 
     public StorageNetwork createOrGetNetwork(Location loc) {
-        return networks.computeIfAbsent(toKey(loc), k -> new StorageNetwork(4096));
+        StorageNetwork net = networks.computeIfAbsent(toKey(loc), k -> new StorageNetwork());
+        updateDisplay(loc, net);
+        return net;
     }
 
     public StorageNetwork getNetwork(Location loc) {
@@ -40,11 +43,82 @@ public final class NetworkManager {
 
     public void removeNetwork(Location loc) {
         networks.remove(toKey(loc));
+        plugin.getTextureHook().clearDisplaysNear(loc);
+    }
+
+    public void updateDisplay(Location controllerLoc, StorageNetwork net) {
+        if (controllerLoc == null || controllerLoc.getWorld() == null || net == null) return;
+        plugin.getTextureHook().spawnOrUpdateStatusDisplay(
+            controllerLoc,
+            Component.text(
+                "Disks: " + net.getDisks().size() + " | Items: " + net.getTotalStored() + "/" + net.getCapacity(),
+                NamedTextColor.AQUA
+            )
+        );
+    }
+
+    public ItemStack buildDiskItemFromSlot(DiskSlot slot) {
+        ItemStack diskItem = plugin.createStorageDiskItem(slot.getCapacity());
+        YamlConfiguration payload = new YamlConfiguration();
+        payload.set("capacity", slot.getCapacity());
+        int idx = 0;
+        for (Map.Entry<ItemStack, Integer> entry : slot.getItems().entrySet()) {
+            payload.set("items." + idx + ".stack", entry.getKey());
+            payload.set("items." + idx + ".count", entry.getValue());
+            idx++;
+        }
+        String serialized = payload.saveToString();
+
+        diskItem.editMeta(meta -> {
+            meta.getPersistentDataContainer().set(
+                plugin.getDiskDataKey(),
+                PersistentDataType.STRING,
+                serialized
+            );
+            meta.lore(List.of(
+                Component.text("Capacity: " + slot.getCapacity() + " items", NamedTextColor.GRAY),
+                Component.text("Stored: " + slot.getStoredCount() + " / " + slot.getCapacity(), NamedTextColor.GREEN),
+                Component.text("Click inside a Controller Grid to insert disk", NamedTextColor.YELLOW)
+            ));
+        });
+        return diskItem;
+    }
+
+    public DiskSlot createSlotFromDiskItem(ItemStack diskItem, int fallbackCapacity) {
+        DiskSlot slot = new DiskSlot(fallbackCapacity);
+        if (diskItem == null || !diskItem.hasItemMeta()) return slot;
+
+        String raw = diskItem.getItemMeta().getPersistentDataContainer()
+            .get(plugin.getDiskDataKey(), PersistentDataType.STRING);
+        if (raw == null || raw.isBlank()) return slot;
+
+        YamlConfiguration payload = new YamlConfiguration();
+        try {
+            payload.loadFromString(raw);
+        } catch (Exception ignored) {
+            return slot;
+        }
+
+        int cap = payload.getInt("capacity", fallbackCapacity);
+        DiskSlot loaded = new DiskSlot(cap);
+        var itemsSec = payload.getConfigurationSection("items");
+        if (itemsSec != null) {
+            for (String idx : itemsSec.getKeys(false)) {
+                ItemStack stack = itemsSec.getItemStack(idx + ".stack");
+                int count = itemsSec.getInt(idx + ".count");
+                if (stack != null && count > 0) {
+                    loaded.getItems().put(stack.asOne(), count);
+                }
+            }
+        }
+        return loaded;
     }
 
     public void openGrid(Player player, Location controllerLoc) {
         StorageNetwork net = getNetwork(controllerLoc);
         if (net == null) return;
+
+        updateDisplay(controllerLoc, net);
 
         GridHolder holder = new GridHolder(controllerLoc);
         Inventory gui = Bukkit.createInventory(holder, 54, Component.text(
@@ -78,11 +152,29 @@ public final class NetworkManager {
             m.displayName(Component.text("Network Status", NamedTextColor.AQUA));
             m.lore(List.of(
                 Component.text("Used: " + net.getTotalStored() + " / " + net.getCapacity() + " items", NamedTextColor.GRAY),
+                Component.text("Disks: " + net.getDisks().size() + " | Energy: " + net.getEnergy(), NamedTextColor.GOLD),
                 Component.text("Click items in your inventory to deposit", NamedTextColor.YELLOW),
-                Component.text("Click with a Storage Disk to expand capacity", NamedTextColor.LIGHT_PURPLE)
+                Component.text("Click with a Storage Disk to insert disk", NamedTextColor.LIGHT_PURPLE)
             ));
         });
         gui.setItem(49, info);
+
+        ItemStack ejectButton = ItemStack.of(Material.HOPPER);
+        ejectButton.editMeta(m -> {
+            m.displayName(Component.text("Eject Last Disk", NamedTextColor.RED));
+            List<Component> lore = new ArrayList<>();
+            lore.add(Component.text("Installed Disks: " + net.getDisks().size(), NamedTextColor.GRAY));
+            if (!net.getDisks().isEmpty()) {
+                DiskSlot last = net.getDisks().get(net.getDisks().size() - 1);
+                lore.add(Component.text(
+                    "Last Disk: " + last.getStoredCount() + " / " + last.getCapacity() + " items",
+                    NamedTextColor.GREEN
+                ));
+            }
+            lore.add(Component.text("Click to remove disk (items stay inside)", NamedTextColor.YELLOW));
+            m.lore(lore);
+        });
+        gui.setItem(53, ejectButton);
 
         player.openInventory(gui);
     }
@@ -95,12 +187,19 @@ public final class NetworkManager {
         for (Map.Entry<String, StorageNetwork> entry : networks.entrySet()) {
             String path = "networks." + entry.getKey();
             StorageNetwork net = entry.getValue();
-            config.set(path + ".capacity", net.getCapacity());
-            int idx = 0;
-            for (Map.Entry<ItemStack, Integer> itemEntry : net.getItems().entrySet()) {
-                config.set(path + ".items." + idx + ".stack", itemEntry.getKey());
-                config.set(path + ".items." + idx + ".count", itemEntry.getValue());
-                idx++;
+            config.set(path + ".energy", net.getEnergy());
+
+            List<DiskSlot> disks = net.getDisks();
+            for (int d = 0; d < disks.size(); d++) {
+                DiskSlot disk = disks.get(d);
+                String diskPath = path + ".disks." + d;
+                config.set(diskPath + ".capacity", disk.getCapacity());
+                int idx = 0;
+                for (Map.Entry<ItemStack, Integer> itemEntry : disk.getItems().entrySet()) {
+                    config.set(diskPath + ".items." + idx + ".stack", itemEntry.getKey());
+                    config.set(diskPath + ".items." + idx + ".count", itemEntry.getValue());
+                    idx++;
+                }
             }
         }
         try {
@@ -117,61 +216,132 @@ public final class NetworkManager {
         if (section == null) return;
 
         for (String key : section.getKeys(false)) {
-            int capacity = section.getInt(key + ".capacity", 4096);
-            StorageNetwork net = new StorageNetwork(capacity);
-            var itemsSec = section.getConfigurationSection(key + ".items");
-            if (itemsSec != null) {
-                for (String idx : itemsSec.getKeys(false)) {
-                    ItemStack stack = itemsSec.getItemStack(idx + ".stack");
-                    int count = itemsSec.getInt(idx + ".count");
-                    if (stack != null && count > 0) {
-                        net.insert(stack, count);
+            StorageNetwork net = new StorageNetwork();
+            net.getDisks().clear();
+            net.setEnergy(section.getInt(key + ".energy", 10000));
+
+            var disksSec = section.getConfigurationSection(key + ".disks");
+            if (disksSec != null) {
+                for (String dKey : disksSec.getKeys(false)) {
+                    int capacity = disksSec.getInt(dKey + ".capacity", 4096);
+                    DiskSlot disk = new DiskSlot(capacity);
+                    var itemsSec = disksSec.getConfigurationSection(dKey + ".items");
+                    if (itemsSec != null) {
+                        for (String idx : itemsSec.getKeys(false)) {
+                            ItemStack stack = itemsSec.getItemStack(idx + ".stack");
+                            int count = itemsSec.getInt(idx + ".count");
+                            if (stack != null && count > 0) {
+                                disk.getItems().put(stack.asOne(), count);
+                            }
+                        }
                     }
+                    net.getDisks().add(disk);
                 }
             }
+
+            if (net.getDisks().isEmpty()) {
+                net.getDisks().add(new DiskSlot(4096));
+            }
+
             networks.put(key, net);
         }
     }
 
-    public static final class StorageNetwork {
-        private int capacity;
+    public static final class DiskSlot {
+        private final int capacity;
         private final Map<ItemStack, Integer> items = new LinkedHashMap<>();
 
-        public StorageNetwork(int capacity) {
+        public DiskSlot(int capacity) {
             this.capacity = capacity;
         }
 
         public int getCapacity() { return capacity; }
-        public void addCapacity(int extra) { this.capacity += extra; }
         public Map<ItemStack, Integer> getItems() { return items; }
 
-        public int getTotalStored() {
+        public int getStoredCount() {
             return items.values().stream().mapToInt(Integer::intValue).sum();
         }
 
-        public int insert(ItemStack template, int amount) {
-            int space = capacity - getTotalStored();
-            int toAdd = Math.min(space, amount);
-            if (toAdd <= 0) return 0;
+        public int getFreeSpace() {
+            return Math.max(0, capacity - getStoredCount());
+        }
+    }
 
+    public static final class StorageNetwork {
+        private final List<DiskSlot> disks = new ArrayList<>();
+        private int energy = 10000;
+
+        public StorageNetwork() {
+            disks.add(new DiskSlot(4096));
+        }
+
+        public List<DiskSlot> getDisks() { return disks; }
+        public void addDiskSlot(DiskSlot slot) { disks.add(slot); }
+
+        public DiskSlot removeLastDisk() {
+            if (disks.isEmpty()) return null;
+            return disks.remove(disks.size() - 1);
+        }
+
+        public int getEnergy() { return energy; }
+        public void setEnergy(int energy) { this.energy = Math.max(0, energy); }
+
+        public int getCapacity() {
+            return disks.stream().mapToInt(DiskSlot::getCapacity).sum();
+        }
+
+        public int getTotalStored() {
+            return disks.stream().mapToInt(DiskSlot::getStoredCount).sum();
+        }
+
+        public Map<ItemStack, Integer> getItems() {
+            Map<ItemStack, Integer> merged = new LinkedHashMap<>();
+            for (DiskSlot disk : disks) {
+                disk.getItems().forEach((k, v) -> merged.merge(k, v, Integer::sum));
+            }
+            return merged;
+        }
+
+        public int insert(ItemStack template, int amount) {
+            int remaining = amount;
+            int insertedTotal = 0;
             ItemStack key = template.asOne();
-            items.merge(key, toAdd, Integer::sum);
-            return toAdd;
+
+            for (DiskSlot disk : disks) {
+                if (remaining <= 0) break;
+                int space = disk.getFreeSpace();
+                if (space <= 0) continue;
+                int toAdd = Math.min(space, remaining);
+                disk.getItems().merge(key, toAdd, Integer::sum);
+                remaining -= toAdd;
+                insertedTotal += toAdd;
+            }
+            return insertedTotal;
         }
 
         public ItemStack extract(ItemStack template, int amount) {
             ItemStack key = template.asOne();
-            Integer current = items.get(key);
-            if (current == null || current <= 0) return null;
+            int needed = amount;
+            int takenTotal = 0;
 
-            int toTake = Math.min(current, amount);
-            if (current - toTake <= 0) {
-                items.remove(key);
-            } else {
-                items.put(key, current - toTake);
+            for (DiskSlot disk : disks) {
+                if (needed <= 0) break;
+                Integer current = disk.getItems().get(key);
+                if (current == null || current <= 0) continue;
+
+                int toTake = Math.min(current, needed);
+                if (current - toTake <= 0) {
+                    disk.getItems().remove(key);
+                } else {
+                    disk.getItems().put(key, current - toTake);
+                }
+                needed -= toTake;
+                takenTotal += toTake;
             }
+
+            if (takenTotal <= 0) return null;
             ItemStack result = key.clone();
-            result.setAmount(toTake);
+            result.setAmount(takenTotal);
             return result;
         }
     }

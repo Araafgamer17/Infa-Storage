@@ -17,13 +17,21 @@ import java.util.List;
 public final class InfaStoragePlugin extends JavaPlugin {
 
     private NamespacedKey itemTypeKey;
+    private NamespacedKey diskDataKey;
     private NetworkManager networkManager;
+    private TextureHook textureHook;
+    private RecipeRegistry recipeRegistry;
 
     @Override
     public void onEnable() {
         this.itemTypeKey = new NamespacedKey(this, "rs_item_type");
+        this.diskDataKey = new NamespacedKey(this, "disk_payload");
+        this.textureHook = new TextureHook(this);
         this.networkManager = new NetworkManager(this);
         this.networkManager.loadNetworks();
+
+        this.recipeRegistry = new RecipeRegistry(this);
+        this.recipeRegistry.registerAll();
 
         getServer().getPluginManager().registerEvents(new StorageListener(this, networkManager), this);
 
@@ -36,9 +44,10 @@ public final class InfaStoragePlugin extends JavaPlugin {
                             if (ctx.getSource().getExecutor() instanceof Player player) {
                                 player.getInventory().addItem(
                                     createControllerItem(),
-                                    createStorageDiskItem(4096)
+                                    createStorageDiskItem(4096),
+                                    createSiliconItem()
                                 );
-                                player.sendPlainMessage("Given Storage Controller and 4k Storage Disk.");
+                                player.sendPlainMessage("Given Storage Controller, 4k Storage Disk, and Silicon.");
                             }
                             return Command.SINGLE_SUCCESS;
                         }))
@@ -58,6 +67,29 @@ public final class InfaStoragePlugin extends JavaPlugin {
         return itemTypeKey;
     }
 
+    public NamespacedKey getDiskDataKey() {
+        return diskDataKey;
+    }
+
+    public TextureHook getTextureHook() {
+        return textureHook;
+    }
+
+    public RecipeRegistry getRecipeRegistry() {
+        return recipeRegistry;
+    }
+
+    public ItemStack createSiliconItem() {
+        ItemStack item = ItemStack.of(Material.DRIED_KELP);
+        item.editMeta(meta -> {
+            meta.displayName(Component.text("Silicon", NamedTextColor.DARK_GRAY));
+            meta.lore(List.of(Component.text("Smelted from Quartz; used in storage components", NamedTextColor.GRAY)));
+            meta.getPersistentDataContainer().set(itemTypeKey, PersistentDataType.STRING, "silicon");
+        });
+        textureHook.applyItemVisual(item, "silicon");
+        return item;
+    }
+
     public ItemStack createControllerItem() {
         ItemStack item = ItemStack.of(Material.LODESTONE);
         item.editMeta(meta -> {
@@ -65,6 +97,7 @@ public final class InfaStoragePlugin extends JavaPlugin {
             meta.lore(List.of(Component.text("Place to create a digital storage network", NamedTextColor.GRAY)));
             meta.getPersistentDataContainer().set(itemTypeKey, PersistentDataType.STRING, "controller");
         });
+        textureHook.applyItemVisual(item, "controller");
         return item;
     }
 
@@ -72,9 +105,14 @@ public final class InfaStoragePlugin extends JavaPlugin {
         ItemStack item = ItemStack.of(Material.MUSIC_DISC_13);
         item.editMeta(meta -> {
             meta.displayName(Component.text(capacity + " Item Storage Disk", NamedTextColor.LIGHT_PURPLE));
-            meta.lore(List.of(Component.text("Click inside a Controller Grid to expand capacity", NamedTextColor.GRAY)));
+            meta.lore(List.of(
+                Component.text("Capacity: " + capacity + " items", NamedTextColor.GRAY),
+                Component.text("Stored: 0 / " + capacity, NamedTextColor.GREEN),
+                Component.text("Click inside a Controller Grid to insert disk", NamedTextColor.YELLOW)
+            ));
             meta.getPersistentDataContainer().set(itemTypeKey, PersistentDataType.STRING, "disk_" + capacity);
         });
+        textureHook.applyItemVisual(item, "disk_" + capacity);
         return item;
     }
 }
