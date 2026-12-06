@@ -2,6 +2,7 @@ package net.araafgamer17.infa_storage;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -18,8 +19,13 @@ import java.util.*;
 
 public final class NetworkManager {
 
+    private static final int ITEMS_PER_PAGE = 45;
+
     private final InfaStoragePlugin plugin;
     private final Map<String, StorageNetwork> networks = new HashMap<>();
+    private final Map<UUID, Integer> playerPages = new HashMap<>();
+    private final Map<UUID, String> playerSearches = new HashMap<>();
+    private final Set<UUID> awaitingSearchInput = new HashSet<>();
     private final File saveFile;
 
     public NetworkManager(InfaStoragePlugin plugin) {
@@ -44,6 +50,59 @@ public final class NetworkManager {
     public void removeNetwork(Location loc) {
         networks.remove(toKey(loc));
         plugin.getTextureHook().clearDisplaysNear(loc);
+    }
+
+    public int getPage(UUID playerId) {
+        return playerPages.getOrDefault(playerId, 0);
+    }
+
+    public void setPage(UUID playerId, int page) {
+        playerPages.put(playerId, Math.max(0, page));
+    }
+
+    public String getSearchQuery(UUID playerId) {
+        return playerSearches.getOrDefault(playerId, "");
+    }
+
+    public void setSearchQuery(UUID playerId, String query) {
+        String trimmed = query == null ? "" : query.trim();
+        if (trimmed.isEmpty()) {
+            playerSearches.remove(playerId);
+        } else {
+            playerSearches.put(playerId, trimmed.toLowerCase(Locale.ROOT));
+        }
+        playerPages.put(playerId, 0);
+    }
+
+    public void startSearchPrompt(Player player, Location controllerLoc) {
+        awaitingSearchInput.add(player.getUniqueId());
+        player.closeInventory();
+        player.sendMessage(Component.text(
+            "Type a search term in chat (or type 'clear' / 'cancel'):",
+            NamedTextColor.AQUA
+        ));
+    }
+
+    public boolean consumeSearchInput(Player player, String message) {
+        UUID id = player.getUniqueId();
+        if (!awaitingSearchInput.remove(id)) {
+            return false;
+        }
+        String msg = message == null ? "" : message.trim();
+        if (msg.equalsIgnoreCase("cancel")) {
+            player.sendMessage(Component.text("Search cancelled.", NamedTextColor.GRAY));
+        } else if (msg.equalsIgnoreCase("clear")) {
+            setSearchQuery(id, "");
+            player.sendMessage(Component.text("Search filter cleared.", NamedTextColor.YELLOW));
+        } else {
+            setSearchQuery(id, msg);
+            player.sendMessage(Component.text("Filtering grid by: \"" + msg + "\"", NamedTextColor.GREEN));
+        }
+        return true;
+    }
+
+    public boolean isAwaitingSearch(UUID playerId) {
+        return awaitingSearchInput.contains(playerId);
     }
 
     public void updateDisplay(Location controllerLoc, StorageNetwork net) {
@@ -114,21 +173,48 @@ public final class NetworkManager {
         return loaded;
     }
 
+    private boolean matchesFilter(ItemStack stack, String query) {
+        if (query == null || query.isBlank()) return true;
+        String matName = stack.getType().name().replace('_', ' ').toLowerCase(Locale.ROOT);
+        if (matName.contains(query)) return true;
+
+        if (stack.hasItemMeta() && stack.getItemMeta().hasDisplayName()) {
+            String customName = PlainTextComponentSerializer.plainText()
+                .serialize(stack.getItemMeta().displayName())
+                .toLowerCase(Locale.ROOT);
+            if (customName.contains(query)) return true;
+        }
+        return false;
+    }
+
     public void openGrid(Player player, Location controllerLoc) {
         StorageNetwork net = getNetwork(controllerLoc);
         if (net == null) return;
 
         updateDisplay(controllerLoc, net);
 
+        String filter = getSearchQuery(player.getUniqueId());
+        List> filtered = net.getItems().entrySet().stream()
+            .filter(e -> matchesFilter(e.getKey(), filter))
+            .toList();
+
+        int totalPages = Math.max(1, (int) Math.ceil((double) filtered.size() / ITEMS_PER_PAGE));
+        int currentPage = Math.min(getPage(player.getUniqueId()), totalPages - 1);
+        setPage(player.getUniqueId(), currentPage);
+
+        String titleFilter = filter.isEmpty() ? "" : " [" + filter + "]";
         GridHolder holder = new GridHolder(controllerLoc);
         Inventory gui = Bukkit.createInventory(holder, 54, Component.text(
-            "Storage Grid (" + net.getTotalStored() + "/" + net.getCapacity() + ")"
+            "Grid (" + net.getTotalStored() + "/" + net.getCapacity() + ") P" + (currentPage + 1) + "/" + totalPages + titleFilter
         ));
         holder.setInventory(gui);
 
+        int startIndex = currentPage * ITEMS_PER_PAGE;
+        int endIndex = Math.min(filtered.size(), startIndex + ITEMS_PER_PAGE);
+
         int slot = 0;
-        for (Map.Entry<ItemStack, Integer> entry : net.getItems().entrySet()) {
-            if (slot >= 45) break;
+        for (int i = startIndex; i < endIndex; i++) {
+            Map.Entry<ItemStack, Integer> entry = filtered.get(i);
             ItemStack display = entry.getKey().clone();
             int count = entry.getValue();
             display.setAmount(Math.min(display.getMaxStackSize(), count));
@@ -147,6 +233,15 @@ public final class NetworkManager {
             gui.setItem(i, filler);
         }
 
+        // Slot 45: Previous Page
+        ItemStack prevBtn = ItemStack.of(Material.ARROW);
+        prevBtn.editMeta(m -> {
+            m.displayName(Component.text("Previous Page", NamedTextColor.YELLOW));
+            m.lore(List.of(Component.text("Page " + (currentPage + 1) + " of " + totalPages, NamedTextColor.GRAY)));
+        });
+        gui.setItem(45, prevBtn);
+
+        // Slot 49: Network Status
         ItemStack info = ItemStack.of(Material.NETHER_STAR);
         info.editMeta(m -> {
             m.displayName(Component.text("Network Status", NamedTextColor.AQUA));
@@ -159,6 +254,27 @@ public final class NetworkManager {
         });
         gui.setItem(49, info);
 
+        // Slot 51: Search Button
+        ItemStack searchBtn = ItemStack.of(Material.COMPASS);
+        searchBtn.editMeta(m -> {
+            m.displayName(Component.text("Search Items", NamedTextColor.GOLD));
+            m.lore(List.of(
+                Component.text("Filter: " + (filter.isEmpty() ? "None" : filter), NamedTextColor.AQUA),
+                Component.text("Left-click: Type search in chat", NamedTextColor.YELLOW),
+                Component.text("Right-click: Clear search filter", NamedTextColor.GRAY)
+            ));
+        });
+        gui.setItem(51, searchBtn);
+
+        // Slot 52: Next Page
+        ItemStack nextBtn = ItemStack.of(Material.ARROW);
+        nextBtn.editMeta(m -> {
+            m.displayName(Component.text("Next Page", NamedTextColor.YELLOW));
+            m.lore(List.of(Component.text("Page " + (currentPage + 1) + " of " + totalPages, NamedTextColor.GRAY)));
+        });
+        gui.setItem(52, nextBtn);
+
+        // Slot 53: Eject Last Disk
         ItemStack ejectButton = ItemStack.of(Material.HOPPER);
         ejectButton.editMeta(m -> {
             m.displayName(Component.text("Eject Last Disk", NamedTextColor.RED));

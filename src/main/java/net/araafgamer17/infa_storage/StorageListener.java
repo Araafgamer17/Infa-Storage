@@ -1,6 +1,10 @@
 package net.araafgamer17.infa_storage;
 
+import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -11,21 +15,33 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class StorageListener implements Listener {
 
     private final InfaStoragePlugin plugin;
     private final NetworkManager networkManager;
+    private final Map<UUID, Location> lastOpenedController = new ConcurrentHashMap<>();
 
     public StorageListener(InfaStoragePlugin plugin, NetworkManager networkManager) {
         this.plugin = plugin;
         this.networkManager = networkManager;
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        if (plugin.getRecipeRegistry() != null) {
+            event.getPlayer().discoverRecipes(plugin.getRecipeRegistry().getAllRecipeKeys());
+        }
     }
 
     @EventHandler
@@ -69,8 +85,26 @@ public final class StorageListener implements Listener {
         var net = networkManager.getNetwork(event.getClickedBlock().getLocation());
         if (net != null) {
             event.setCancelled(true);
+            lastOpenedController.put(event.getPlayer().getUniqueId(), event.getClickedBlock().getLocation());
             networkManager.openGrid(event.getPlayer(), event.getClickedBlock().getLocation());
         }
+    }
+
+    @EventHandler
+    public void onChat(AsyncChatEvent event) {
+        Player player = event.getPlayer();
+        if (!networkManager.isAwaitingSearch(player.getUniqueId())) return;
+
+        event.setCancelled(true);
+        String plain = PlainTextComponentSerializer.plainText().serialize(event.message());
+        Location controllerLoc = lastOpenedController.get(player.getUniqueId());
+
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            networkManager.consumeSearchInput(player, plain);
+            if (controllerLoc != null && networkManager.getNetwork(controllerLoc) != null) {
+                networkManager.openGrid(player, controllerLoc);
+            }
+        });
     }
 
     @EventHandler
@@ -84,6 +118,8 @@ public final class StorageListener implements Listener {
             player.closeInventory();
             return;
         }
+
+        lastOpenedController.put(player.getUniqueId(), holder.getControllerLoc());
 
         ItemStack clicked = event.getCurrentItem();
         if (clicked == null || clicked.getType() == Material.AIR) return;
@@ -113,7 +149,39 @@ public final class StorageListener implements Listener {
             return;
         }
 
-        if (event.getRawSlot() == 53) {
+        int rawSlot = event.getRawSlot();
+
+        // Slot 45: Previous Page
+        if (rawSlot == 45) {
+            int cur = networkManager.getPage(player.getUniqueId());
+            if (cur > 0) {
+                networkManager.setPage(player.getUniqueId(), cur - 1);
+                networkManager.openGrid(player, holder.getControllerLoc());
+            }
+            return;
+        }
+
+        // Slot 51: Search Filter (Left-click to search in chat, Right-click to clear)
+        if (rawSlot == 51) {
+            if (event.isRightClick()) {
+                networkManager.setSearchQuery(player.getUniqueId(), "");
+                networkManager.openGrid(player, holder.getControllerLoc());
+            } else {
+                networkManager.startSearchPrompt(player, holder.getControllerLoc());
+            }
+            return;
+        }
+
+        // Slot 52: Next Page
+        if (rawSlot == 52) {
+            int cur = networkManager.getPage(player.getUniqueId());
+            networkManager.setPage(player.getUniqueId(), cur + 1);
+            networkManager.openGrid(player, holder.getControllerLoc());
+            return;
+        }
+
+        // Slot 53: Eject Last Disk
+        if (rawSlot == 53) {
             NetworkManager.DiskSlot removed = net.removeLastDisk();
             if (removed == null) {
                 player.sendPlainMessage("No disks installed in this controller.");
@@ -130,7 +198,8 @@ public final class StorageListener implements Listener {
             return;
         }
 
-        if (event.getRawSlot() < 45) {
+        // Slots 0-44: Extract Item
+        if (rawSlot < 45) {
             ItemStack cleanKey = clicked.clone();
             cleanKey.editMeta(meta -> {
                 if (meta.hasLore()) {
