@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "net.araafgamer17.infa_storage"
-version = "1.0.1"
+version = "1.0.2"
 
 repositories {
     mavenCentral()
