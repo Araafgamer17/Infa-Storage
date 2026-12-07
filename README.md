@@ -1,4 +1,4 @@
-# Infa Storage
+# Infa Storage Plugin
 
 A Paper 26.3 storage network plugin using enhanced vanilla visuals (custom names, lore, enchantment glint, and `TextDisplay`/`ItemDisplay` entities) with no external resource pack required.
 
