@@ -2,6 +2,7 @@ package net.araafgamer17.infa_storage;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -9,249 +10,395 @@ import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
-import org.bukkit.event.inventory.SmithItemEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 public final class StorageListener implements Listener {
 
     private final InfaStoragePlugin plugin;
     private final NetworkManager networkManager;
-    private final Map<UUID, Location> lastOpenedController = new ConcurrentHashMap<>();
 
     public StorageListener(InfaStoragePlugin plugin, NetworkManager networkManager) {
         this.plugin = plugin;
         this.networkManager = networkManager;
+        Bukkit.getScheduler().runTaskTimer(plugin, this::tickSearchRange, 20L, 20L);
     }
 
-    @EventHandler
-    public void onJoin(PlayerJoinEvent event) {
-        Player player = event.getPlayer();
-        if (plugin.getRecipeRegistry() != null) {
-            player.discoverRecipes(plugin.getRecipeRegistry().getAllRecipeKeys());
+    private void tickSearchRange() {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            UUID id = player.getUniqueId();
+            if (!networkManager.isAwaitingSearch(id)) continue;
+            // Cancel if player has no nearby controller in range
+            boolean nearAny = false;
+            for (var world : Bukkit.getWorlds()) {
+                if (!world.equals(player.getWorld())) continue;
+                Location pLoc = player.getLocation();
+                for (int dx = -6; dx <= 6 && !nearAny; dx++) {
+                    for (int dy = -6; dy <= 6 && !nearAny; dy++) {
+                        for (int dz = -6; dz <= 6; dz++) {
+                            Location check = new Location(
+                                world,
+                                pLoc.getBlockX() + dx,
+                                pLoc.getBlockY() + dy,
+                                pLoc.getBlockZ() + dz
+                            );
+                            if (networkManager.getNetwork(check) != null && networkManager.isWithinRange(player, check)) {
+                                nearAny = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!nearAny) {
+                networkManager.consumeSearchInput(player, "cancel");
+            }
         }
     }
 
-    @EventHandler
-    public void onSmith(SmithItemEvent event) {
-        ItemStack base = event.getInventory().getInputEquipment();
-        if (base == null || !base.hasItemMeta()) return;
-        String type = base.getItemMeta().getPersistentDataContainer()
-            .get(plugin.getItemTypeKey(), PersistentDataType.STRING);
-        if (!"disk_2048".equals(type)) return;
-
-        NetworkManager.DiskSlot slot = networkManager.createSlotFromDiskItem(base, 2048);
-        NetworkManager.DiskSlot upgraded = new NetworkManager.DiskSlot(4096);
-        upgraded.getItems().putAll(slot.getItems());
-
-        ItemStack result = networkManager.buildDiskItemFromSlot(upgraded);
-        event.getInventory().setResult(result);
-        event.setResult(SmithItemEvent.Result.ALLOW);
+    private boolean isControllerBlock(Block block) {
+        if (block == null || block.getType() != Material.LODESTONE) return false;
+        return networkManager.getNetwork(block.getLocation()) != null;
     }
 
-    @EventHandler
-    public void onPlace(BlockPlaceEvent event) {
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockPlace(BlockPlaceEvent event) {
         ItemStack hand = event.getItemInHand();
         if (!hand.hasItemMeta()) return;
         String type = hand.getItemMeta().getPersistentDataContainer()
             .get(plugin.getItemTypeKey(), PersistentDataType.STRING);
+        if (!"controller".equals(type)) return;
 
-        if ("controller".equals(type)) {
-            var net = networkManager.createOrGetNetwork(event.getBlock().getLocation());
-            plugin.getTextureHook().spawnControllerVisual(event.getBlock().getLocation(), plugin.createControllerItem());
-            event.getPlayer().sendPlainMessage(
-                "Storage Controller online (" + net.getCapacity() + " capacity, " + net.getDisks().size() + " disk)."
-            );
-        }
+        Block placed = event.getBlockPlaced();
+        placed.setType(Material.LODESTONE);
+        Location loc = placed.getLocation();
+        networkManager.createOrGetNetwork(loc);
+        event.getPlayer().sendMessage(Component.text("Storage Controller online.", NamedTextColor.GREEN));
     }
 
-    @EventHandler
-    public void onBreak(BlockBreakEvent event) {
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlockBreak(BlockBreakEvent event) {
         Block block = event.getBlock();
-        var net = networkManager.getNetwork(block.getLocation());
+        if (!isControllerBlock(block)) return;
+
+        event.setDropItems(false);
+        Location loc = block.getLocation();
+        NetworkManager.StorageNetwork net = networkManager.getNetwork(loc);
         if (net != null) {
-            event.setDropItems(false);
-            block.getWorld().dropItemNaturally(block.getLocation(), plugin.createControllerItem());
-
-            for (var disk : net.getDisks()) {
-                ItemStack diskDrop = networkManager.buildDiskItemFromSlot(disk);
-                block.getWorld().dropItemNaturally(block.getLocation(), diskDrop);
+            for (NetworkManager.DiskSlot slot : net.getDisks()) {
+                ItemStack diskItem = networkManager.buildDiskItemFromSlot(slot);
+                block.getWorld().dropItemNaturally(loc.clone().add(0.5, 0.5, 0.5), diskItem);
             }
-
-            plugin.getTextureHook().clearDisplaysNear(block.getLocation());
-            networkManager.removeNetwork(block.getLocation());
+            block.getWorld().dropItemNaturally(loc.clone().add(0.5, 0.5, 0.5), plugin.createControllerItem());
         }
+        networkManager.removeNetwork(loc);
     }
 
-    @EventHandler
-    public void onInteract(PlayerInteractEvent event) {
+    @EventHandler(ignoreCancelled = true)
+    public void onPlayerInteract(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getClickedBlock() == null) return;
-        if (event.getPlayer().isSneaking()) return;
+        Block clicked = event.getClickedBlock();
+        if (clicked == null || !isControllerBlock(clicked)) return;
 
-        Location loc = event.getClickedBlock().getLocation();
-        var net = networkManager.getNetwork(loc);
-        if (net != null) {
-            event.setCancelled(true);
-            if (!networkManager.isWithinRange(event.getPlayer(), loc)) {
-                event.getPlayer().sendPlainMessage("Move within 4-5 blocks of the Storage Controller to open.");
-                return;
-            }
-            lastOpenedController.put(event.getPlayer().getUniqueId(), loc);
-            networkManager.openGrid(event.getPlayer(), loc);
-        }
-    }
-
-    @EventHandler
-    public void onChat(AsyncChatEvent event) {
+        event.setCancelled(true);
         Player player = event.getPlayer();
-        if (!networkManager.isAwaitingSearch(player.getUniqueId())) return;
-
-        event.setCancelled(true);
-        String plain = PlainTextComponentSerializer.plainText().serialize(event.message());
-        Location controllerLoc = lastOpenedController.get(player.getUniqueId());
-
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            if (controllerLoc == null || !networkManager.isWithinRange(player, controllerLoc)) {
-                networkManager.consumeSearchInput(player, "cancel");
-                player.sendPlainMessage("Search cancelled: move within 4-5 blocks of the controller.");
-                return;
-            }
-            networkManager.consumeSearchInput(player, plain);
-            if (networkManager.getNetwork(controllerLoc) != null) {
-                networkManager.openGrid(player, controllerLoc);
-            }
-        });
+        Location loc = clicked.getLocation();
+        if (!networkManager.isWithinRange(player, loc)) {
+            player.sendMessage(Component.text(
+                "Move within 4-5 blocks of the Storage Controller.",
+                NamedTextColor.RED
+            ));
+            return;
+        }
+        networkManager.openGrid(player, loc);
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onGridClick(InventoryClickEvent event) {
-        if (!(event.getInventory().getHolder() instanceof NetworkManager.GridHolder holder)) return;
-        event.setCancelled(true);
-
         if (!(event.getWhoClicked() instanceof Player player)) return;
-        var net = networkManager.getNetwork(holder.getControllerLoc());
-        if (net == null) {
+        if (!(event.getInventory().getHolder() instanceof NetworkManager.GridHolder holder)) return;
+
+        event.setCancelled(true);
+        Location loc = holder.getControllerLoc();
+        if (!networkManager.isWithinRange(player, loc)) {
             player.closeInventory();
+            player.sendMessage(Component.text("Moved out of range of Storage Controller.", NamedTextColor.RED));
             return;
         }
 
-        if (!networkManager.isWithinRange(player, holder.getControllerLoc())) {
-            player.closeInventory();
-            player.sendPlainMessage("Move within 4-5 blocks of the Storage Controller.");
-            return;
-        }
-
-        lastOpenedController.put(player.getUniqueId(), holder.getControllerLoc());
-
-        ItemStack clicked = event.getCurrentItem();
-        if (clicked == null || clicked.getType() == Material.AIR) return;
-
-        if (event.getClickedInventory() == player.getInventory()) {
-            String type = clicked.hasItemMeta()
-                ? clicked.getItemMeta().getPersistentDataContainer().get(plugin.getItemTypeKey(), PersistentDataType.STRING)
-                : null;
-
-            if (type != null && type.startsWith("disk_")) {
-                int cap = Integer.parseInt(type.substring(5));
-                NetworkManager.DiskSlot slot = networkManager.createSlotFromDiskItem(clicked, cap);
-                net.addDiskSlot(slot);
-                clicked.setAmount(clicked.getAmount() - 1);
-                networkManager.updateDisplay(holder.getControllerLoc(), net);
-                player.sendPlainMessage("Inserted " + cap + " Storage Disk (" + slot.getStoredCount() + " items inside).");
-                networkManager.openGrid(player, holder.getControllerLoc());
-                return;
-            }
-
-            int inserted = net.insert(clicked, clicked.getAmount());
-            if (inserted > 0) {
-                clicked.setAmount(clicked.getAmount() - inserted);
-                networkManager.updateDisplay(holder.getControllerLoc(), net);
-                networkManager.openGrid(player, holder.getControllerLoc());
-            }
-            return;
-        }
+        NetworkManager.StorageNetwork net = networkManager.getNetwork(loc);
+        if (net == null) return;
 
         int rawSlot = event.getRawSlot();
+        int topSize = event.getView().getTopInventory().getSize();
 
-        if (rawSlot == 45) {
-            int cur = networkManager.getPage(player.getUniqueId());
-            if (cur > 0) {
-                networkManager.setPage(player.getUniqueId(), cur - 1);
-                networkManager.openGrid(player, holder.getControllerLoc());
-            }
-            return;
-        }
+        // Clicking top grid slots (0..53)
+        if (rawSlot >= 0 && rawSlot < topSize) {
+            if (rawSlot < 45) {
+                ItemStack clicked = event.getCurrentItem();
+                if (clicked == null || clicked.getType() == Material.AIR) return;
 
-        if (rawSlot == 51) {
-            if (event.isRightClick()) {
-                networkManager.setSearchQuery(player.getUniqueId(), "");
-                networkManager.openGrid(player, holder.getControllerLoc());
-            } else {
-                networkManager.startSearchPrompt(player, holder.getControllerLoc());
-            }
-            return;
-        }
-
-        if (rawSlot == 52) {
-            int cur = networkManager.getPage(player.getUniqueId());
-            networkManager.setPage(player.getUniqueId(), cur + 1);
-            networkManager.openGrid(player, holder.getControllerLoc());
-            return;
-        }
-
-        if (rawSlot == 53) {
-            NetworkManager.DiskSlot removed = net.removeLastDisk();
-            if (removed == null) {
-                player.sendPlainMessage("No disks installed in this controller.");
-                return;
-            }
-            ItemStack ejectedDisk = networkManager.buildDiskItemFromSlot(removed);
-            var leftovers = player.getInventory().addItem(ejectedDisk);
-            leftovers.values().forEach(rem ->
-                player.getWorld().dropItemNaturally(holder.getControllerLoc().clone().add(0.5, 1.0, 0.5), rem)
-            );
-            networkManager.updateDisplay(holder.getControllerLoc(), net);
-            player.sendPlainMessage("Removed disk (" + removed.getStoredCount() + " items stored inside).");
-            networkManager.openGrid(player, holder.getControllerLoc());
-            return;
-        }
-
-        if (rawSlot < 45) {
-            ItemStack cleanKey = clicked.clone();
-            cleanKey.editMeta(meta -> {
-                if (meta.hasLore()) {
-                    List<Component> lore = new ArrayList<>(meta.lore());
+                // Reconstruct clean item without appended lore lines if needed
+                ItemStack template = clicked.clone();
+                template.editMeta(meta -> {
+                    List<Component> lore = meta.hasLore() ? new ArrayList<>(meta.lore()) : new ArrayList<>();
                     if (lore.size() >= 2) {
                         lore.remove(lore.size() - 1);
                         lore.remove(lore.size() - 1);
                     }
                     meta.lore(lore.isEmpty() ? null : lore);
-                }
-            });
+                });
 
-            int request = event.isRightClick() ? 1 : cleanKey.getMaxStackSize();
-            ItemStack extracted = net.extract(cleanKey, request);
-            if (extracted != null) {
-                var leftovers = player.getInventory().addItem(extracted);
-                leftovers.values().forEach(rem -> net.insert(rem, rem.getAmount()));
-                networkManager.updateDisplay(holder.getControllerLoc(), net);
-                networkManager.openGrid(player, holder.getControllerLoc());
+                int want = event.isRightClick() ? 1 : Math.min(template.getMaxStackSize(), 64);
+                ItemStack extracted = net.extract(template, want);
+                if (extracted != null) {
+                    HashMapOverflow(player, extracted);
+                    networkManager.updateDisplay(loc, net);
+                    networkManager.openGrid(player, loc);
+                }
+                return;
             }
+
+            if (rawSlot == 45) {
+                networkManager.setPage(player.getUniqueId(), networkManager.getPage(player.getUniqueId()) - 1);
+                networkManager.openGrid(player, loc);
+                return;
+            }
+            if (rawSlot == 47) {
+                plugin.getCraftingTerminalManager().openCraftingMenu(player, loc, 0);
+                return;
+            }
+            if (rawSlot == 48) {
+                networkManager.openDiskMenu(player, loc);
+                return;
+            }
+            if (rawSlot == 51) {
+                if (event.getClick() == ClickType.RIGHT) {
+                    networkManager.setSearchQuery(player.getUniqueId(), "");
+                    networkManager.openGrid(player, loc);
+                } else {
+                    networkManager.startSearchPrompt(player, loc);
+                }
+                return;
+            }
+            if (rawSlot == 53) {
+                networkManager.setPage(player.getUniqueId(), networkManager.getPage(player.getUniqueId()) + 1);
+                networkManager.openGrid(player, loc);
+            }
+            return;
+        }
+
+        // Clicking player's bottom inventory while Grid is open -> deposit items (never eject disks from grid)
+        ItemStack invItem = event.getCurrentItem();
+        if (invItem == null || invItem.getType() == Material.AIR) return;
+
+        String itemType = null;
+        if (invItem.hasItemMeta()) {
+            itemType = invItem.getItemMeta().getPersistentDataContainer()
+                .get(plugin.getItemTypeKey(), PersistentDataType.STRING);
+        }
+        if (itemType != null && itemType.startsWith("disk_")) {
+            player.sendMessage(Component.text(
+                "Open the Disk Slots Menu (slot 48) to insert or remove disks.",
+                NamedTextColor.YELLOW
+            ));
+            return;
+        }
+
+        int amountToMove = event.isShiftClick() ? invItem.getAmount() : Math.min(invItem.getAmount(), event.isRightClick() ? 1 : invItem.getAmount());
+        int inserted = net.insert(invItem, amountToMove);
+        if (inserted > 0) {
+            int left = invItem.getAmount() - inserted;
+            if (left <= 0) {
+                event.setCurrentItem(null);
+            } else {
+                invItem.setAmount(left);
+            }
+            networkManager.updateDisplay(loc, net);
+            networkManager.openGrid(player, loc);
+        } else {
+            player.sendMessage(Component.text("Not enough disk capacity in network.", NamedTextColor.RED));
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onDiskMenuClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (!(event.getInventory().getHolder() instanceof NetworkManager.DiskHolder holder)) return;
+
+        event.setCancelled(true);
+        Location loc = holder.getControllerLoc();
+        if (!networkManager.isWithinRange(player, loc)) {
+            player.closeInventory();
+            player.sendMessage(Component.text("Moved out of range of Storage Controller.", NamedTextColor.RED));
+            return;
+        }
+
+        NetworkManager.StorageNetwork net = networkManager.getNetwork(loc);
+        if (net == null) return;
+
+        int rawSlot = event.getRawSlot();
+        int topSize = event.getView().getTopInventory().getSize();
+
+        if (rawSlot >= 0 && rawSlot < topSize) {
+            // Back to Grid button
+            if (rawSlot == 22) {
+                player.setItemOnCursor(null);
+                networkManager.openGrid(player, loc);
+                return;
+            }
+
+            // Hopper button (slot 26): move cursor disk into player inventory
+            if (rawSlot == 26) {
+                ItemStack cursor = event.getCursor();
+                if (cursor == null || cursor.getType() == Material.AIR) {
+                    player.sendMessage(Component.text(
+                        "Click a disk in slots 1-10 first, then click the Hopper to place it in your inventory.",
+                        NamedTextColor.YELLOW
+                    ));
+                    return;
+                }
+                player.setItemOnCursor(null);
+                HashMapOverflow(player, cursor);
+                player.sendMessage(Component.text("Moved disk to your inventory.", NamedTextColor.GREEN));
+                networkManager.openDiskMenu(player, loc);
+                return;
+            }
+
+            // Disk slots 0..9
+            if (rawSlot >= 0 && rawSlot < NetworkManager.StorageNetwork.MAX_DISKS) {
+                List<NetworkManager.DiskSlot> disks = net.getDisks();
+                ItemStack cursor = event.getCursor();
+
+                // Filled slot -> pick disk onto cursor
+                if (rawSlot < disks.size()) {
+                    if (cursor != null && cursor.getType() != Material.AIR) {
+                        player.sendMessage(Component.text(
+                            "Clear your cursor first (or click the Hopper in slot 26) before taking a disk.",
+                            NamedTextColor.RED
+                        ));
+                        return;
+                    }
+                    NetworkManager.DiskSlot removed = net.removeDiskAt(rawSlot);
+                    if (removed != null) {
+                        player.setItemOnCursor(networkManager.buildDiskItemFromSlot(removed));
+                        networkManager.updateDisplay(loc, net);
+                        player.sendMessage(Component.text(
+                            "Removed disk from Slot #" + (rawSlot + 1) + " (" + net.getDisks().size() + "/" + NetworkManager.StorageNetwork.MAX_DISKS + ").",
+                            NamedTextColor.YELLOW
+                        ));
+                        networkManager.openDiskMenu(player, loc);
+                    }
+                    return;
+                }
+
+                // Empty slot -> if cursor holds a storage disk, insert it
+                if (cursor != null && cursor.getType() != Material.AIR && cursor.hasItemMeta()) {
+                    String type = cursor.getItemMeta().getPersistentDataContainer()
+                        .get(plugin.getItemTypeKey(), PersistentDataType.STRING);
+                    if (type != null && type.startsWith("disk_")) {
+                        if (net.isFullOfDisks()) {
+                            player.sendMessage(Component.text(
+                                "Controller is full (" + NetworkManager.StorageNetwork.MAX_DISKS + "/" + NetworkManager.StorageNetwork.MAX_DISKS + " disks).",
+                                NamedTextColor.RED
+                            ));
+                            return;
+                        }
+                        int cap = Integer.parseInt(type.substring(5));
+                        NetworkManager.DiskSlot slotObj = networkManager.createSlotFromDiskItem(cursor, cap);
+                        if (net.addDiskSlot(slotObj)) {
+                            int left = cursor.getAmount() - 1;
+                            player.setItemOnCursor(left <= 0 ? null : cursor.asQuantity(left));
+                            networkManager.updateDisplay(loc, net);
+                            player.sendMessage(Component.text(
+                                "Inserted " + cap + " Disk (" + net.getDisks().size() + "/" + NetworkManager.StorageNetwork.MAX_DISKS + ").",
+                                NamedTextColor.GREEN
+                            ));
+                            networkManager.openDiskMenu(player, loc);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // Clicking a storage disk in player's own inventory while in Disk Slots Menu -> insert into network
+        ItemStack invItem = event.getCurrentItem();
+        if (invItem == null || invItem.getType() == Material.AIR || !invItem.hasItemMeta()) return;
+        String type = invItem.getItemMeta().getPersistentDataContainer()
+            .get(plugin.getItemTypeKey(), PersistentDataType.STRING);
+        if (type != null && type.startsWith("disk_")) {
+            if (net.isFullOfDisks()) {
+                player.sendMessage(Component.text(
+                    "Controller is full (" + NetworkManager.StorageNetwork.MAX_DISKS + "/" + NetworkManager.StorageNetwork.MAX_DISKS + " disks).",
+                    NamedTextColor.RED
+                ));
+                return;
+            }
+            int cap = Integer.parseInt(type.substring(5));
+            NetworkManager.DiskSlot slotObj = networkManager.createSlotFromDiskItem(invItem, cap);
+            if (net.addDiskSlot(slotObj)) {
+                int left = invItem.getAmount() - 1;
+                if (left <= 0) {
+                    event.setCurrentItem(null);
+                } else {
+                    invItem.setAmount(left);
+                }
+                networkManager.updateDisplay(loc, net);
+                player.sendMessage(Component.text(
+                    "Inserted " + cap + " Disk (" + net.getDisks().size() + "/" + NetworkManager.StorageNetwork.MAX_DISKS + ").",
+                    NamedTextColor.GREEN
+                ));
+                networkManager.openDiskMenu(player, loc);
+            }
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (event.getInventory().getHolder() instanceof NetworkManager.GridHolder
+            || event.getInventory().getHolder() instanceof NetworkManager.DiskHolder) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onAsyncChat(AsyncChatEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        if (!networkManager.isAwaitingSearch(id)) return;
+        event.setCancelled(true);
+        String plain = PlainTextComponentSerializer.plainText().serialize(event.message());
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null && player.isOnline()) {
+                networkManager.consumeSearchInput(player, plain);
+            }
+        });
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        networkManager.consumeSearchInput(event.getPlayer(), "cancel");
+    }
+
+    private void HashMapOverflow(Player player, ItemStack stack) {
+        var overflow = player.getInventory().addItem(stack);
+        for (ItemStack drop : overflow.values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), drop);
         }
     }
 }

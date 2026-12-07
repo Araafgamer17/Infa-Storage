@@ -16,6 +16,7 @@ import org.bukkit.persistence.PersistentDataType;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.Comparator;
 
 public final class NetworkManager {
 
@@ -120,6 +121,31 @@ public final class NetworkManager {
         return awaitingSearchInput.contains(playerId);
     }
 
+    /**
+     * Called once per second by StorageListener's scheduler. Auto-cancels any
+     * pending search prompt for a player who has wandered out of range of the
+     * controller they were searching, so they aren't left silently "stuck"
+     * waiting for chat input.
+     */
+    public void tickSearchRangeCheck(Map<UUID, Location> lastOpenedController) {
+        if (awaitingSearchInput.isEmpty()) return;
+        Iterator<UUID> it = awaitingSearchInput.iterator();
+        while (it.hasNext()) {
+            UUID id = it.next();
+            Player p = Bukkit.getPlayer(id);
+            Location loc = lastOpenedController.get(id);
+            if (p == null || loc == null || !isWithinRange(p, loc)) {
+                it.remove();
+                if (p != null) {
+                    p.sendMessage(Component.text(
+                        "Search cancelled: you moved too far from the Storage Controller.",
+                        NamedTextColor.RED
+                    ));
+                }
+            }
+        }
+    }
+
     public void updateDisplay(Location controllerLoc, StorageNetwork net) {
         if (controllerLoc == null || controllerLoc.getWorld() == null || net == null) return;
         plugin.getTextureHook().spawnControllerVisual(controllerLoc, plugin.createControllerItem());
@@ -220,7 +246,7 @@ public final class NetworkManager {
 
         String filter = getSearchQuery(player.getUniqueId());
         List<Map.Entry<ItemStack, Integer>> filtered = net.getItems().entrySet().stream()
-            .filter(e -> matchesFilter(e.getKey(), filter))
+            .filter(e -> matchesFilter(e.getKey(), filter)).sorted(Comparator.comparingInt((Map.Entry<ItemStack, Integer> e) -> e.getValue()).reversed())
             .toList();
 
         int totalPages = Math.max(1, (int) Math.ceil((double) filtered.size() / ITEMS_PER_PAGE));
@@ -265,6 +291,26 @@ public final class NetworkManager {
         });
         gui.setItem(45, prevBtn);
 
+        ItemStack craftBtn = ItemStack.of(Material.CRAFTING_TABLE);
+        craftBtn.editMeta(m -> {
+            m.displayName(Component.text("Crafting Menu", NamedTextColor.GREEN));
+            m.lore(List.of(
+                Component.text("Open numbered crafting terminal", NamedTextColor.GRAY),
+                Component.text("Craft items using network materials", NamedTextColor.YELLOW)
+            ));
+        });
+        gui.setItem(47, craftBtn);
+
+        ItemStack diskMenuBtn = ItemStack.of(Material.ENDER_CHEST);
+        diskMenuBtn.editMeta(m -> {
+            m.displayName(Component.text("Disk Slots Menu", NamedTextColor.AQUA));
+            m.lore(List.of(
+                Component.text("View slots: " + net.getDisks().size() + "/" + StorageNetwork.MAX_DISKS, NamedTextColor.GRAY),
+                Component.text("Click to inspect disk capacity & slots", NamedTextColor.YELLOW)
+            ));
+        });
+        gui.setItem(48, diskMenuBtn);
+
         ItemStack info = ItemStack.of(Material.NETHER_STAR);
         info.editMeta(m -> {
             m.displayName(Component.text("Network Status", NamedTextColor.AQUA));
@@ -296,24 +342,86 @@ public final class NetworkManager {
             m.displayName(Component.text("Next Page", NamedTextColor.YELLOW));
             m.lore(List.of(Component.text("Page " + (currentPage + 1) + " of " + totalPages, NamedTextColor.GRAY)));
         });
-        gui.setItem(52, nextBtn);
+        gui.setItem(53, nextBtn);
 
-        ItemStack ejectButton = ItemStack.of(Material.HOPPER);
-        ejectButton.editMeta(m -> {
-            m.displayName(Component.text("Eject Last Disk", NamedTextColor.RED));
-            List<Component> lore = new ArrayList<>();
-            lore.add(Component.text("Installed Disks: " + net.getDisks().size() + "/" + StorageNetwork.MAX_DISKS, NamedTextColor.GRAY));
-            if (!net.getDisks().isEmpty()) {
-                DiskSlot last = net.getDisks().get(net.getDisks().size() - 1);
-                lore.add(Component.text(
-                    "Last Disk: " + last.getStoredCount() + " / " + last.getCapacity() + " items",
-                    NamedTextColor.GREEN
-                ));
+        
+
+        player.openInventory(gui);
+    }
+
+    /**
+     * Disk Slots Menu. Workflow:
+     *  - Click a filled disk slot (0-9) to pick that disk up onto your cursor
+     *    (it is removed from the network the moment you pick it up).
+     *  - Click the Hopper button (slot 26) while holding a disk on your
+     *    cursor to confirm ejecting it straight into your inventory.
+     *  - Click an empty slot (0-9) with a disk from YOUR inventory to insert it.
+     *  - Click "Back to Storage Grid" (slot 22) to return.
+     */
+    public void openDiskMenu(Player player, Location controllerLoc) {
+        StorageNetwork net = getNetwork(controllerLoc);
+        if (net == null) return;
+
+        if (!isWithinRange(player, controllerLoc)) {
+            player.sendMessage(Component.text(
+                "Move within 4-5 blocks of the Storage Controller.",
+                NamedTextColor.RED
+            ));
+            return;
+        }
+
+        DiskHolder holder = new DiskHolder(controllerLoc);
+        Inventory gui = Bukkit.createInventory(
+            holder,
+            27,
+            Component.text("Controller Disks (" + net.getDisks().size() + "/" + StorageNetwork.MAX_DISKS + ")")
+        );
+        holder.setInventory(gui);
+
+        ItemStack pane = ItemStack.of(Material.GRAY_STAINED_GLASS_PANE);
+        pane.editMeta(m -> m.displayName(Component.empty()));
+        for (int i = 0; i < 27; i++) {
+            gui.setItem(i, pane);
+        }
+
+        List<DiskSlot> disks = net.getDisks();
+        for (int i = 0; i < StorageNetwork.MAX_DISKS; i++) {
+            final int slotNum = i + 1;
+            if (i < disks.size()) {
+                DiskSlot ds = disks.get(i);
+                ItemStack icon = plugin.createStorageDiskItem(ds.getCapacity());
+                icon.editMeta(m -> {
+                    m.displayName(Component.text("Slot #" + slotNum + " - " + ds.getCapacity() + " Disk", NamedTextColor.AQUA));
+                    m.lore(List.of(
+                        Component.text("Stored: " + ds.getStoredCount() + " / " + ds.getCapacity(), NamedTextColor.GREEN),
+                        Component.text("Click to pick up this disk", NamedTextColor.YELLOW),
+                        Component.text("Then click the Hopper to eject to inventory", NamedTextColor.YELLOW)
+                    ));
+                });
+                gui.setItem(i, icon);
+            } else {
+                ItemStack emptySlot = ItemStack.of(Material.LIGHT_GRAY_STAINED_GLASS_PANE);
+                emptySlot.editMeta(m -> {
+                    m.displayName(Component.text("Slot #" + slotNum + " - Empty", NamedTextColor.GRAY));
+                    m.lore(List.of(Component.text("Click a Storage Disk in your inventory to insert", NamedTextColor.YELLOW)));
+                });
+                gui.setItem(i, emptySlot);
             }
-            lore.add(Component.text("Click to remove disk (items stay inside)", NamedTextColor.YELLOW));
-            m.lore(lore);
+        }
+
+        ItemStack back = ItemStack.of(Material.CHEST);
+        back.editMeta(m -> m.displayName(Component.text("Back to Storage Grid", NamedTextColor.GREEN)));
+        gui.setItem(22, back);
+
+        ItemStack hopper = ItemStack.of(Material.HOPPER);
+        hopper.editMeta(m -> {
+            m.displayName(Component.text("Eject Held Disk", NamedTextColor.RED));
+            m.lore(List.of(
+                Component.text("Pick up a disk above, then click here", NamedTextColor.GRAY),
+                Component.text("to move it into your inventory.", NamedTextColor.GRAY)
+            ));
         });
-        gui.setItem(53, ejectButton);
+        gui.setItem(26, hopper);
 
         player.openInventory(gui);
     }
@@ -429,6 +537,11 @@ public final class NetworkManager {
             return disks.remove(disks.size() - 1);
         }
 
+        public DiskSlot removeDiskAt(int index) {
+            if (index < 0 || index >= disks.size()) return null;
+            return disks.remove(index);
+        }
+
         public int getEnergy() { return energy; }
         public void setEnergy(int energy) { this.energy = Math.max(0, energy); }
 
@@ -501,4 +614,16 @@ public final class NetworkManager {
         public void setInventory(Inventory inventory) { this.inventory = inventory; }
         @Override public Inventory getInventory() { return inventory; }
     }
+
+    public static final class DiskHolder implements InventoryHolder {
+        private final Location controllerLoc;
+        private Inventory inventory;
+
+        public DiskHolder(Location controllerLoc) { this.controllerLoc = controllerLoc; }
+        public Location getControllerLoc() { return controllerLoc; }
+        public void setInventory(Inventory inventory) { this.inventory = inventory; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
 }
+
+

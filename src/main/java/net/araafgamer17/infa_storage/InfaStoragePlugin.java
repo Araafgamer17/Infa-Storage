@@ -19,6 +19,7 @@ public final class InfaStoragePlugin extends JavaPlugin {
     private NamespacedKey itemTypeKey;
     private NamespacedKey diskDataKey;
     private NetworkManager networkManager;
+    private CraftingTerminalManager craftingTerminalManager;
     private TextureHook textureHook;
     private RecipeRegistry recipeRegistry;
 
@@ -28,12 +29,15 @@ public final class InfaStoragePlugin extends JavaPlugin {
         this.diskDataKey = new NamespacedKey(this, "disk_payload");
         this.textureHook = new TextureHook(this);
         this.networkManager = new NetworkManager(this);
+        this.craftingTerminalManager = new CraftingTerminalManager(this, this.networkManager);
         this.networkManager.loadNetworks();
 
         this.recipeRegistry = new RecipeRegistry(this);
         this.recipeRegistry.registerAll();
 
+        // IMPORTANT: both listeners must be registered, or their @EventHandler methods never fire.
         getServer().getPluginManager().registerEvents(new StorageListener(this, networkManager), this);
+        getServer().getPluginManager().registerEvents(this.craftingTerminalManager, this);
 
         this.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
             event.registrar().register(
@@ -52,8 +56,19 @@ public final class InfaStoragePlugin extends JavaPlugin {
                                     createStorageDiskItem(4096),
                                     createSiliconItem()
                                 );
-                                player.sendPlainMessage("Given Storage Controller, all disk tiers, and Silicon.");
+                                player.sendMessage(Component.text(
+                                    "Given Storage Controller, all disk tiers, and Silicon.",
+                                    NamedTextColor.GREEN
+                                ));
                             }
+                            return Command.SINGLE_SUCCESS;
+                        }))
+                    .then(Commands.literal("reload")
+                        .executes(ctx -> {
+                            recipeRegistry.registerAll();
+                            ctx.getSource().getSender().sendMessage(Component.text(
+                                "Infa-Storage recipes reloaded.", NamedTextColor.GREEN
+                            ));
                             return Command.SINGLE_SUCCESS;
                         }))
                     .build()
@@ -132,5 +147,9 @@ public final class InfaStoragePlugin extends JavaPlugin {
         });
         textureHook.applyItemVisual(item, "disk_" + capacity);
         return item;
+    }
+
+    public CraftingTerminalManager getCraftingTerminalManager() {
+        return craftingTerminalManager;
     }
 }

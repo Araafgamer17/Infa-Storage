@@ -7,6 +7,7 @@ import org.bukkit.inventory.FurnaceRecipe;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.RecipeChoice;
 import org.bukkit.inventory.ShapedRecipe;
+import org.bukkit.inventory.SmithingTransformRecipe;
 
 import java.util.HashSet;
 import java.util.List;
@@ -28,7 +29,8 @@ public final class RecipeRegistry {
             new NamespacedKey(plugin, "disk_512"),
             new NamespacedKey(plugin, "disk_1024"),
             new NamespacedKey(plugin, "disk_2048"),
-            new NamespacedKey(plugin, "disk_4096")
+            new NamespacedKey(plugin, "disk_4096"),
+            new NamespacedKey(plugin, "disk_4096_upgrade")
         );
     }
 
@@ -90,7 +92,7 @@ public final class RecipeRegistry {
         r128.setIngredient('R', Material.REDSTONE);
         plugin.getServer().addRecipe(r128);
 
-        // 256 Disk (Shaped using two 128 disks + Iron + Redstone)
+        // 256 Disk (Shaped using a 128 disk + Iron + Redstone)
         ShapedRecipe r256 = new ShapedRecipe(recipeKeys.get(4), disk256);
         r256.shape(
             "IDI",
@@ -102,7 +104,7 @@ public final class RecipeRegistry {
         r256.setIngredient('D', new RecipeChoice.ExactChoice(disk128));
         plugin.getServer().addRecipe(r256);
 
-        // 512 Disk (Shaped using two 256 disks + Gold + Redstone)
+        // 512 Disk (Shaped using a 256 disk + Gold + Redstone)
         ShapedRecipe r512 = new ShapedRecipe(recipeKeys.get(5), disk512);
         r512.shape(
             "RDR",
@@ -114,7 +116,7 @@ public final class RecipeRegistry {
         r512.setIngredient('D', new RecipeChoice.ExactChoice(disk256));
         plugin.getServer().addRecipe(r512);
 
-        // 1024 Disk (Shaped using two 512 disks + Gold + Quartz)
+        // 1024 Disk (Shaped using a 512 disk + Gold + Quartz)
         ShapedRecipe r1024 = new ShapedRecipe(recipeKeys.get(6), disk1024);
         r1024.shape(
             "GDG",
@@ -126,7 +128,7 @@ public final class RecipeRegistry {
         r1024.setIngredient('D', new RecipeChoice.ExactChoice(disk512));
         plugin.getServer().addRecipe(r1024);
 
-        // 2048 Disk (Shaped using two 1024 disks + Diamond + Redstone)
+        // 2048 Disk (Shaped using a 1024 disk + Diamond + Redstone)
         ShapedRecipe r2048 = new ShapedRecipe(recipeKeys.get(7), disk2048);
         r2048.shape(
             "DCD",
@@ -138,7 +140,7 @@ public final class RecipeRegistry {
         r2048.setIngredient('C', new RecipeChoice.ExactChoice(disk1024));
         plugin.getServer().addRecipe(r2048);
 
-        // 4096 Disk (Shaped using two 2048 disks + Netherite Ingot + Diamond)
+        // 4096 Disk (Shaped using a 2048 disk + Netherite Ingot + Diamond)
         ShapedRecipe r4096 = new ShapedRecipe(recipeKeys.get(8), disk4096);
         r4096.shape(
             "NCN",
@@ -149,6 +151,16 @@ public final class RecipeRegistry {
         r4096.setIngredient('D', Material.DIAMOND);
         r4096.setIngredient('C', new RecipeChoice.ExactChoice(disk2048));
         plugin.getServer().addRecipe(r4096);
+
+        // 2048 -> 4096 Disk upgrade via Smithing Table
+        SmithingTransformRecipe diskUpgrade = new SmithingTransformRecipe(
+            recipeKeys.get(9),
+            disk4096,
+            new RecipeChoice.MaterialChoice(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE),
+            new RecipeChoice.ExactChoice(disk2048),
+            new RecipeChoice.MaterialChoice(Material.NETHERITE_INGOT)
+        );
+        plugin.getServer().addRecipe(diskUpgrade);
     }
 
     public Set<NamespacedKey> getAllRecipeKeys() {
