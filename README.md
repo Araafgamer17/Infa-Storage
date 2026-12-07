@@ -16,9 +16,7 @@ A Paper 26.3 storage network plugin using enhanced vanilla visuals (custom names
 
 Run from the project root in PowerShell:
 
-```powershell
+```Powershell
 .\gradlew.bat clean build
-Copy-Item ".\build\libs\Infa-Storage-1.0.1.jar" ".\server\plugins\Infa-Storage-1.0.1.jar" -Force
-
 ```
 
