@@ -4,7 +4,6 @@ build/
 .vscode/
 server/
 Infa-pack/
-Infa-pack/
 
 # Compiled class file
 *.class
