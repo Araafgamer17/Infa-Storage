@@ -16,7 +16,7 @@ A Paper 26.3 storage network plugin using enhanced vanilla visuals (custom names
 
 Run from the project root in PowerShell:
 
-```Powershell
+```
 .\gradlew.bat clean build
 ```
 
